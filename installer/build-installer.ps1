@@ -39,7 +39,7 @@ if (-not $iscc) {
     throw "Inno Setup 6 (ISCC.exe) bulunamadı. Kurmak için: winget install --id JRSoftware.InnoSetup -e"
 }
 
-$issPath = Join-Path $PSScriptRoot 'all-in-one.iss'
+$issPath = Join-Path $PSScriptRoot 'agm.iss'
 & $iscc "/DMyAppVersion=$Version" $issPath
 if ($LASTEXITCODE -ne 0) { throw "ISCC kurulum derlemesi başarısız oldu." }
 

@@ -10,9 +10,9 @@ use std::{
 
 #[derive(Parser, Debug)]
 #[command(
-    name = "aio",
+    name = "agm",
     version,
-    about = "Antigravity hesap ve kota merkezi · Windows / macOS / Linux"
+    about = "Antigravity Manager (AGM) · Hesap ve kota merkezi"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -662,16 +662,17 @@ fn print_accounts(s: &Snapshot, groups: bool) {
         }
     }
     if s.accounts.is_empty() {
-        println!("Hesap yok. Antigravity’de giriş yaptıktan sonra `aio init` kullanın.");
+        println!("Hesap yok. Antigravity’de giriş yaptıktan sonra `agm init` kullanın.");
     }
 }
 fn launch_ui(demo: bool) -> Result<()> {
-    let path = std::env::var_os("AIO_DESKTOP_BINARY")
+    let path = std::env::var_os("AGM_DESKTOP_BINARY")
+        .or_else(|| std::env::var_os("AIO_DESKTOP_BINARY"))
         .map(PathBuf::from)
         .unwrap_or(std::env::current_exe()?.with_file_name(if cfg!(windows) {
-            "aio-desktop.exe"
+            "agm-desktop.exe"
         } else {
-            "aio-desktop"
+            "agm-desktop"
         }));
     if !path.is_file() {
         bail!(

@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "aio"
+name = "agm"
 path = "src/main.rs"
 
 [dependencies]

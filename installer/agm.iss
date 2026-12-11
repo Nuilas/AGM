@@ -6,8 +6,8 @@
 #define MyAppShortName "Antigravity Manager"
 #define MyAppPublisher "Nuilas"
 #define MyAppURL "https://github.com/Nuilas/AGM"
-#define MyAppExeName "aio-desktop.exe"
-#define MyCliExeName "aio.exe"
+#define MyAppExeName "agm-desktop.exe"
+#define MyCliExeName "agm.exe"
 #define VcRedistUrl "https://aka.ms/vs/17/release/vc_redist.x64.exe"
 #define VcRedistDocsUrl "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist"
 #define AntigravityUrl "https://antigravity.google"
@@ -44,7 +44,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "Masaüstünde kısayol oluştur"; GroupDescription: "Ek görevler:"; Flags: unchecked
 Name: "autostart"; Description: "Windows başlangıcında otomatik çalıştır"; GroupDescription: "Ek görevler:"
-Name: "addpath"; Description: "CLI komutunu (aio) kullanıcı PATH ortam değişkenine ekle"; GroupDescription: "Ek görevler:"
+Name: "addpath"; Description: "CLI komutunu (agm) kullanıcı PATH ortam değişkenine ekle"; GroupDescription: "Ek görevler:"
 
 [Files]
 Source: "..\target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion restartreplace

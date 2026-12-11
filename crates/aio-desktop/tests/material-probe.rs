@@ -726,9 +726,9 @@ fn owned_demo_material_probe() -> Result<()> {
     .canonicalize()?;
     if executable
         .file_name()
-        .is_none_or(|n| !n.eq_ignore_ascii_case("aio-desktop.exe"))
+        .is_none_or(|n| !n.eq_ignore_ascii_case("agm-desktop.exe"))
     {
-        return Err("Yalnız aio-desktop.exe --demo kabul edilir".into());
+        return Err("Yalnız agm-desktop.exe --demo kabul edilir".into());
     }
     let output = std::env::var_os("AIO_MATERIAL_TEST_OUTPUT").map(PathBuf::from);
     if let Some(path) = &output {
