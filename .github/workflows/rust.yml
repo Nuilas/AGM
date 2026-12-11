@@ -1,0 +1,53 @@
+name: Rust platform matrix
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: 1.99.1
+          components: rustfmt, clippy
+      - name: Linux native libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libx11-xcb-dev libvulkan-dev libfontconfig1-dev
+      - name: Formatting
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Tests without real accounts
+        run: cargo test --locked --workspace
+      - name: Windows Administrators ownership regression
+        if: runner.os == 'Windows'
+        run: cargo test --locked -p aio-core --lib admin_owned_ -- --ignored
+      - name: CLI smoke test
+        run: cargo run --locked -p aio-cli -- --help
+      - name: Linux software graphics adapter
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y mesa-vulkan-drivers
+      - name: Rune software-rendered accessibility tree
+        if: runner.os == 'Linux'
+        env:
+          WGPU_ADAPTER_NAME: llvmpipe
+          RUNE_GPU_LOG: '1'
+        run: cargo run --locked -p aio-desktop -- --scene dashboard --tree rune-tree.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: runner.os == 'Linux'
+        with:
+          name: rune-tree-${{ runner.os }}
+          path: rune-tree.json
+          if-no-files-found: error

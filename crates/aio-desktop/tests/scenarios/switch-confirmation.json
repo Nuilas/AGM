@@ -1,0 +1,4 @@
+[
+  { "t": 0.20, "type": "tap", "key": "account-studio" },
+  { "t": 0.50, "type": "tap", "key": "switch-account" }
+]

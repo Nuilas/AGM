@@ -1,0 +1,5 @@
+[
+  { "t": 0.20, "type": "tap", "key": "settings" },
+  { "t": 0.50, "type": "tap", "key": "theme-trigger" },
+  { "t": 0.80, "type": "tap", "key": "option1" }
+]
