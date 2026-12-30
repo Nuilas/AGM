@@ -412,7 +412,11 @@ fn probe_status(rpc: &LocalRpc, purpose: ProbePurpose) -> Result<Value> {
     rpc.user_status()
 }
 
-fn isolated_quota(paths: &AppPaths, purpose: ProbePurpose) -> Result<crate::models::UserQuota> {
+fn isolated_quota(
+    paths: &AppPaths,
+    purpose: ProbePurpose,
+    unified: bool,
+) -> Result<crate::models::UserQuota> {
     use base64::Engine as _;
     use rand::RngCore as _;
     let temporary = tempfile::Builder::new()
@@ -428,6 +432,14 @@ fn isolated_quota(paths: &AppPaths, purpose: ProbePurpose) -> Result<crate::mode
     for path in directories {
         std::fs::create_dir_all(&path).context("İzole kota alt dizini oluşturulamadı.")?;
         super::secure_path(&path, true)?;
+    }
+    if unified {
+        let flag = temporary
+            .path()
+            .join(".gemini")
+            .join(super::paths::UNIFIED_SESSION_FLAG);
+        std::fs::File::create(&flag).context("İzole unified oturum bayrağı oluşturulamadı.")?;
+        super::secure_path(&flag, false)?;
     }
     let mut random = Zeroizing::new([0u8; 32]);
     rand::rngs::OsRng.fill_bytes(random.as_mut());
@@ -531,15 +543,16 @@ fn probe_live(
     purpose: ProbePurpose,
 ) -> Result<crate::models::UserQuota> {
     let live = credentials
-        .read_live()?
+        .read_live_for_slot(paths.unified_session_flag().is_file())?
         .context("Canlı keyring oturumu yok; önce Antigravity'de giriş yapın.")?;
+    let unified = super::credentials::is_unified_secret(&live);
     let info = crate::util::TokenInfo::decode(live.expose())?;
     let email = info
         .email
         .context("Canlı oturumun hesap kimliği bilinmiyor; kota hesabı doğrulanamaz.")?;
     let found = processes::scan(paths)?;
     let quota = if found.is_empty() {
-        isolated_quota(paths, purpose)?
+        isolated_quota(paths, purpose, unified)?
     } else {
         ensure!(
             purpose == ProbePurpose::Quota,

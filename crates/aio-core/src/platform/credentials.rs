@@ -16,11 +16,16 @@ const MAX_SECRET: usize = 128 * 1024;
 /// Yalnızca doğrulanmış service/username eşleşmelerine erişen yerel kasa.
 pub(crate) struct Credentials;
 impl Credentials {
-    pub(crate) fn read_live(&self) -> Result<Option<Secret>> {
-        if let Some(secret) = read(LIVE_SERVICE, LIVE_USERNAME)? {
+    pub(crate) fn read_live_for_slot(&self, prefer_unified: bool) -> Result<Option<Secret>> {
+        let (first, second) = if prefer_unified {
+            (LIVE_USERNAME, LEGACY_LIVE_USERNAME)
+        } else {
+            (LEGACY_LIVE_USERNAME, LIVE_USERNAME)
+        };
+        if let Some(secret) = read(LIVE_SERVICE, first)? {
             return Ok(Some(secret));
         }
-        read(LIVE_SERVICE, LEGACY_LIVE_USERNAME)
+        read(LIVE_SERVICE, second)
     }
     pub(crate) fn write_live(&self, secret: Option<&Secret>) -> Result<()> {
         match secret {

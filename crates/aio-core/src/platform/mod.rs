@@ -79,14 +79,40 @@ impl NativeBackend {
         File::open(parent)?.sync_all()?;
         Ok(())
     }
+
+    fn sync_unified_session_flag(&self, unified: bool) -> Result<()> {
+        let path = self.paths.unified_session_flag();
+        reject_link(&path)?;
+        if unified {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).context("Gemini dizini oluşturulamadı.")?;
+            }
+            if !path.is_file() {
+                let file = File::create(&path)
+                    .context("antigravity-unified-session bayrak dosyası oluşturulamadı.")?;
+                file.sync_all()?;
+                secure_path(&path, false)?;
+            }
+        } else {
+            match fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => bail!("antigravity-unified-session bayrak dosyası silinemedi."),
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Backend for NativeBackend {
     fn read_live(&self) -> Result<Option<Secret>> {
-        self.credentials.read_live()
+        self.credentials
+            .read_live_for_slot(self.paths.unified_session_flag().is_file())
     }
     fn write_live(&self, secret: Option<&Secret>) -> Result<()> {
-        self.credentials.write_live(secret)
+        self.credentials.write_live(secret)?;
+        let unified = secret.is_some_and(credentials::is_unified_secret);
+        self.sync_unified_session_flag(unified)
     }
     fn read_vault(&self, name: &str) -> Result<Option<Secret>> {
         self.credentials.read_vault(name)

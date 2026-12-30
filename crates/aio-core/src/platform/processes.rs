@@ -472,11 +472,28 @@ fn select_stop(snapshot: &[ProcessSnapshot], paths: &AppPaths) -> Vec<ProcessIde
     selected.into_values().collect()
 }
 
+fn primary_stop_targets(snapshot: &[ProcessSnapshot], paths: &AppPaths) -> Vec<ProcessIdentity> {
+    snapshot
+        .iter()
+        .filter(|process| {
+            classify(
+                &process.identity,
+                paths.binary.as_deref(),
+                paths.language_server.as_deref(),
+            )
+            .is_some()
+        })
+        .map(|process| process.identity.clone())
+        .collect()
+}
+
 pub(crate) fn stop(paths: &AppPaths, force: bool) -> Result<StopResult> {
-    let ids = select_stop(&snapshot(paths)?, paths);
+    let snap = snapshot(paths)?;
+    let ids = select_stop(&snap, paths);
     if ids.is_empty() {
         return Ok(StopResult::default());
     }
+    let primary = primary_stop_targets(&snap, paths);
     let live = remaining(&ids)?;
     #[cfg(unix)]
     {
@@ -492,16 +509,19 @@ pub(crate) fn stop(paths: &AppPaths, force: bool) -> Result<StopResult> {
     {
         windows::close_windows(&live)?;
     }
+    // Yalnızca Antigravity uygulaması ve language_server süreçlerinin çıkışı beklenir;
+    // başsız alt süreçler (cmd.exe, conhost.exe, MCP sunucuları) WM_CLOSE almadığı
+    // için kapanma kontrolünü ve hesap geçişini bloklamamalıdır.
     let deadline = Instant::now() + Duration::from_secs(12);
-    let mut live = remaining(&ids)?;
-    while !live.is_empty() && Instant::now() < deadline {
+    let mut primary_live = remaining(&primary)?;
+    while !primary_live.is_empty() && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(150));
-        live = remaining(&ids)?;
+        primary_live = remaining(&primary)?;
     }
     let mut forced = false;
-    if force && !live.is_empty() {
+    if force && !primary_live.is_empty() {
         forced = true;
-        for pid in &live {
+        for pid in &primary_live {
             #[cfg(unix)]
             unsafe {
                 if libc::kill(*pid as libc::pid_t, libc::SIGKILL) != 0
@@ -515,20 +535,20 @@ pub(crate) fn stop(paths: &AppPaths, force: bool) -> Result<StopResult> {
         }
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
-            live = remaining(&ids)?;
-            if live.is_empty() || Instant::now() >= deadline {
+            primary_live = remaining(&primary)?;
+            if primary_live.is_empty() || Instant::now() >= deadline {
                 break;
             }
             thread::sleep(Duration::from_millis(100));
         }
     }
     Ok(StopResult {
-        stopped: ids
+        stopped: primary
             .iter()
             .map(|p| p.pid)
-            .filter(|pid| !live.contains(pid))
+            .filter(|pid| !primary_live.contains(pid))
             .collect(),
-        remaining: live,
+        remaining: primary_live,
         forced,
     })
 }

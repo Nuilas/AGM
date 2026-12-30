@@ -352,6 +352,22 @@ fn stop_selection_keeps_import_and_windowless_ide_without_node_proof() {
 }
 
 #[test]
+fn primary_stop_targets_exclude_auxiliary_children_and_node_hosts() {
+    let paths = fixture_paths();
+    let app = process_fixture(1001, None);
+    let mut ls = process_fixture(1002, Some(app.identity.pid));
+    ls.identity.exe = paths.language_server.clone();
+    let cmd_wrapper = worker_fixture(1003, Some(ls.identity.pid));
+    let sidecar = node_host_fixture(1004, Some(cmd_wrapper.identity.pid));
+    let mcp_node = worker_fixture(1005, Some(ls.identity.pid));
+    let primary = primary_stop_targets(&[app, ls, cmd_wrapper, sidecar, mcp_node], &paths);
+    assert_eq!(
+        primary.iter().map(|id| id.pid).collect::<Vec<_>>(),
+        [1001, 1002].map(|offset| std::process::id() + offset)
+    );
+}
+
+#[test]
 fn runtime_identity_revalidation_rejects_reused_pid_or_changed_metadata() {
     let expected = process_fixture(1001, None).identity;
     assert!(same_identity(&expected, &expected));

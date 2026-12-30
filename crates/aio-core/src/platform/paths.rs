@@ -55,6 +55,8 @@ pub struct AppPaths {
     pub gemini: PathBuf,
 }
 
+pub const UNIFIED_SESSION_FLAG: &str = "antigravity-unified-session";
+
 const OVERRIDES: [&str; 4] = [
     "AIO_ANTIGRAVITY_BINARY",
     "AIO_LANGUAGE_SERVER_BINARY",
@@ -257,6 +259,9 @@ impl AppPaths {
     }
     pub fn data_dir(&self) -> PathBuf {
         self.gemini.join("antigravity")
+    }
+    pub fn unified_session_flag(&self) -> PathBuf {
+        self.gemini.join(UNIFIED_SESSION_FLAG)
     }
 
     pub fn version(&self) -> String {
