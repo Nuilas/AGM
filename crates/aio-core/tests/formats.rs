@@ -241,11 +241,8 @@ fn exact_credential_namespace_and_encoding() {
         "gemini:antigravity-unified"
     );
     assert_eq!(
-        credentials::windows_target(
-            credentials::LIVE_SERVICE,
-            credentials::LEGACY_LIVE_USERNAME
-        )
-        .unwrap(),
+        credentials::windows_target(credentials::LIVE_SERVICE, credentials::LEGACY_LIVE_USERNAME)
+            .unwrap(),
         "gemini:antigravity"
     );
     assert_eq!(
