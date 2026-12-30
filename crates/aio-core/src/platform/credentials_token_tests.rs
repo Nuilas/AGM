@@ -75,3 +75,13 @@ fn unknown_or_incomplete_payload_is_never_repaired_by_guessing() {
         assert!(for_antigravity(&Secret::new(raw)).is_err());
     }
 }
+
+#[test]
+fn unified_flag_selects_unified_keyring_target() {
+    let unified = Secret::new(r#"{"token":{"access_token":"a"},"unified":true}"#);
+    let legacy = Secret::new(r#"{"token":{"access_token":"a"}}"#);
+    let disabled = Secret::new(r#"{"token":{"access_token":"a"},"unified":false}"#);
+    assert!(is_unified_secret(&unified));
+    assert!(!is_unified_secret(&legacy));
+    assert!(!is_unified_secret(&disabled));
+}

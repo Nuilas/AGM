@@ -8,7 +8,8 @@ use serde_json::Value;
 use zeroize::{Zeroize, Zeroizing};
 
 pub const LIVE_SERVICE: &str = "gemini";
-pub const LIVE_USERNAME: &str = "antigravity";
+pub const LIVE_USERNAME: &str = "antigravity-unified";
+pub const LEGACY_LIVE_USERNAME: &str = "antigravity";
 pub const VAULT_SERVICE: &str = "aio-antigravity";
 const MAX_SECRET: usize = 128 * 1024;
 
@@ -16,10 +17,31 @@ const MAX_SECRET: usize = 128 * 1024;
 pub(crate) struct Credentials;
 impl Credentials {
     pub(crate) fn read_live(&self) -> Result<Option<Secret>> {
-        read(LIVE_SERVICE, LIVE_USERNAME)
+        if let Some(secret) = read(LIVE_SERVICE, LIVE_USERNAME)? {
+            return Ok(Some(secret));
+        }
+        read(LIVE_SERVICE, LEGACY_LIVE_USERNAME)
     }
     pub(crate) fn write_live(&self, secret: Option<&Secret>) -> Result<()> {
-        write(LIVE_SERVICE, LIVE_USERNAME, secret)
+        match secret {
+            Some(secret) => {
+                let unified = is_unified_secret(secret);
+                let (primary, stale) = if unified {
+                    (LIVE_USERNAME, LEGACY_LIVE_USERNAME)
+                } else {
+                    (LEGACY_LIVE_USERNAME, LIVE_USERNAME)
+                };
+                write(LIVE_SERVICE, primary, Some(secret))?;
+                if read(LIVE_SERVICE, stale)?.is_some() {
+                    write(LIVE_SERVICE, stale, None)?;
+                }
+            }
+            None => {
+                write(LIVE_SERVICE, LIVE_USERNAME, None)?;
+                write(LIVE_SERVICE, LEGACY_LIVE_USERNAME, None)?;
+            }
+        }
+        Ok(())
     }
     pub(crate) fn read_vault(&self, name: &str) -> Result<Option<Secret>> {
         validate_profile(name)?;
@@ -140,6 +162,14 @@ fn wipe_json(value: &mut Value) {
         }
         _ => {}
     }
+}
+
+pub(crate) fn is_unified_secret(secret: &Secret) -> bool {
+    let Ok(data) = serde_json::from_str::<Value>(secret.expose()) else {
+        return false;
+    };
+    let data = SensitiveJson(data);
+    data.get("unified").and_then(Value::as_bool) == Some(true)
 }
 
 pub(crate) fn for_antigravity(secret: &Secret) -> Result<Secret> {

@@ -441,6 +441,7 @@ fn isolated_quota(paths: &AppPaths, purpose: ProbePurpose) -> Result<crate::mode
     let mut guard = processes::ChildGuard::spawn(&mut command)?;
     let deadline = Instant::now() + Duration::from_secs(40);
     let mut auth_failure = None;
+    let mut confirmed_endpoint: Option<(u16, bool, IpAddr)> = None;
     loop {
         ensure!(
             guard.child.try_wait()?.is_none(),
@@ -458,42 +459,50 @@ fn isolated_quota(paths: &AppPaths, purpose: ProbePurpose) -> Result<crate::mode
             processes::scan(paths)?.is_empty(),
             "Antigravity kota taraması sırasında açıldı; geçici oturum doğrulanmadı."
         );
-        for port in processes::listening_ports(guard.child.id())?
-            .into_iter()
-            .take(16)
-        {
-            for (tls, ip) in [
-                (false, IpAddr::V4(Ipv4Addr::LOCALHOST)),
-                (true, IpAddr::V4(Ipv4Addr::LOCALHOST)),
-                (false, IpAddr::V6(Ipv6Addr::LOCALHOST)),
-                (true, IpAddr::V6(Ipv6Addr::LOCALHOST)),
-            ] {
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                if remaining.is_zero() {
-                    break;
-                }
-                let timeout = match purpose {
-                    ProbePurpose::Quota => remaining.min(Duration::from_millis(1200)),
-                    ProbePurpose::Switch => (remaining / 2).min(Duration::from_secs(12)),
-                };
-                let rpc = LocalRpc::new(LocalEndpoint::new(tls, ip, port)?, csrf.clone(), timeout)?;
-                match probe_status(&rpc, purpose) {
-                    Ok(data) => {
-                        let mut quota = crate::parser::parse_user_status(&data);
-                        if let Ok(summary) = rpc.quota_summary() {
-                            quota.windows = crate::parser::parse_quota_summary(&summary);
-                            quota.recompute();
-                        }
-                        quota.source = "probe".into();
-                        return Ok(quota);
+        let candidates: Vec<(u16, bool, IpAddr)> = if let Some(endpoint) = confirmed_endpoint {
+            vec![endpoint]
+        } else {
+            processes::listening_ports(guard.child.id())?
+                .into_iter()
+                .take(16)
+                .flat_map(|port| {
+                    [
+                        (port, false, IpAddr::V4(Ipv4Addr::LOCALHOST)),
+                        (port, true, IpAddr::V4(Ipv4Addr::LOCALHOST)),
+                        (port, false, IpAddr::V6(Ipv6Addr::LOCALHOST)),
+                        (port, true, IpAddr::V6(Ipv6Addr::LOCALHOST)),
+                    ]
+                })
+                .collect()
+        };
+        for (port, tls, ip) in candidates {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            let timeout = match purpose {
+                ProbePurpose::Quota => remaining.min(Duration::from_millis(1200)),
+                ProbePurpose::Switch => remaining.min(Duration::from_secs(5)),
+            };
+            let rpc = LocalRpc::new(LocalEndpoint::new(tls, ip, port)?, csrf.clone(), timeout)?;
+            match probe_status(&rpc, purpose) {
+                Ok(data) => {
+                    let mut quota = crate::parser::parse_user_status(&data);
+                    if let Ok(summary) = rpc.quota_summary() {
+                        quota.windows = crate::parser::parse_quota_summary(&summary);
+                        quota.recompute();
                     }
-                    Err(error) => {
-                        if let Some(failure) = error.downcast_ref::<SwitchAuthentication>() {
-                            if failure.terminal {
-                                return Err(error);
-                            }
-                            auth_failure = Some(error);
+                    quota.source = "probe".into();
+                    return Ok(quota);
+                }
+                Err(error) => {
+                    if let Some(failure) = error.downcast_ref::<SwitchAuthentication>() {
+                        if failure.terminal {
+                            return Err(error);
                         }
+                        confirmed_endpoint = Some((port, tls, ip));
+                        auth_failure = Some(error);
+                        break;
                     }
                 }
             }

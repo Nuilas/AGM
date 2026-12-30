@@ -160,9 +160,15 @@ impl Backend for NativeBackend {
             .as_object_mut()
             .context("app_storage.json nesne değil; değiştirilmedi.")?;
         object.insert(
-            "jetski.onboarding.lastLoginUsername".into(),
+            "agy.onboarding.lastLoginUsername".into(),
             Value::String(email.to_owned()),
         );
+        if object.contains_key("jetski.onboarding.lastLoginUsername") {
+            object.insert(
+                "jetski.onboarding.lastLoginUsername".into(),
+                Value::String(email.to_owned()),
+            );
+        }
         let output = serde_json::to_vec(&value)?;
         self.atomic_app_storage(&output)
     }
@@ -218,9 +224,9 @@ impl Backend for NativeBackend {
                 detail: self.paths.language_server.as_ref().map(|p| crate::util::redact(&p.to_string_lossy())).unwrap_or_else(|| "language_server bulunamadı.".into()),
                 hint: self.paths.language_server.is_none().then(|| "AIO_LANGUAGE_SERVER_BINARY mutlak yolunu ayarlayın.".into()) },
             Check { name: "credential_backend".into(), ok: self.credentials.available(),
-                detail: if cfg!(target_os = "windows") { "WinCred; gemini:antigravity; Go UTF-8 blob. Erişim/kilit durumu test edilmedi." }
-                    else if cfg!(target_os = "macos") { "Native Keychain generic_password; service=gemini/account=antigravity. Erişim test edilmedi." }
-                    else { "Secret Service: service=gemini username=antigravity; kasa içeriği okunmadı." }.into(),
+                detail: if cfg!(target_os = "windows") { "WinCred; gemini:antigravity-unified (eski: gemini:antigravity); Go UTF-8 blob. Erişim/kilit durumu test edilmedi." }
+                    else if cfg!(target_os = "macos") { "Native Keychain generic_password; service=gemini/account=antigravity-unified (eski: antigravity). Erişim test edilmedi." }
+                    else { "Secret Service: service=gemini username=antigravity-unified (eski: antigravity); kasa içeriği okunmadı." }.into(),
                 hint: (!self.credentials.available()).then(|| "secret-tool ve açık bir kullanıcı Secret Service oturumu gerekiyor.".into()) },
         ];
         match oauth_client::OAuthClient::description(&self.root) {

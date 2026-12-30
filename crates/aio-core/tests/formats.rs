@@ -237,12 +237,31 @@ fn invalid_and_stale_cache_are_not_fresh() {
 #[test]
 fn exact_credential_namespace_and_encoding() {
     assert_eq!(
-        credentials::windows_target("gemini", "antigravity").unwrap(),
+        credentials::windows_target(credentials::LIVE_SERVICE, credentials::LIVE_USERNAME).unwrap(),
+        "gemini:antigravity-unified"
+    );
+    assert_eq!(
+        credentials::windows_target(
+            credentials::LIVE_SERVICE,
+            credentials::LEGACY_LIVE_USERNAME
+        )
+        .unwrap(),
         "gemini:antigravity"
     );
     assert_eq!(
-        credentials::secret_tool_arguments("lookup", "gemini", "antigravity").unwrap(),
-        vec!["lookup", "service", "gemini", "username", "antigravity"]
+        credentials::secret_tool_arguments(
+            "lookup",
+            credentials::LIVE_SERVICE,
+            credentials::LIVE_USERNAME
+        )
+        .unwrap(),
+        vec![
+            "lookup",
+            "service",
+            "gemini",
+            "username",
+            "antigravity-unified"
+        ]
     );
     let secret = Secret::new(
         json!({"token":{"access_token":"demo"},"id_token_email":"a@example.test"}).to_string(),
