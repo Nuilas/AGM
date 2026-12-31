@@ -8,6 +8,9 @@ use zeroize::Zeroizing;
 const DESKTOP_CLIENT_ID: &str =
     "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com";
 const DESKTOP_CLIENT_SECRET: &str = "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";
+const UNIFIED_CLIENT_ID: &str =
+    "884354919052-36trc1jjb3tguiac32ov6cod268c5blh.apps.googleusercontent.com";
+const UNIFIED_CLIENT_SECRET: &str = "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";
 
 pub(super) struct OAuthClient {
     pub id: String,
@@ -22,6 +25,22 @@ impl OAuthClient {
             secret: Secret::new(DESKTOP_CLIENT_SECRET),
             builtin: true,
         }
+    }
+
+    pub(super) fn builtin_unified() -> Self {
+        Self {
+            id: UNIFIED_CLIENT_ID.into(),
+            secret: Secret::new(UNIFIED_CLIENT_SECRET),
+            builtin: true,
+        }
+    }
+
+    pub(super) fn for_secret(root: &Path, secret: &Secret) -> Result<Self> {
+        let client = Self::read(root)?;
+        if client.builtin && super::credentials::is_unified_secret(secret) {
+            return Ok(Self::builtin_unified());
+        }
+        Ok(client)
     }
 
     pub fn read(root: &Path) -> Result<Self> {

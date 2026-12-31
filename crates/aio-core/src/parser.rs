@@ -267,7 +267,13 @@ fn push_bucket(
     if !seen.insert((id.clone(), label.clone())) {
         return;
     }
-    let window = text(bucket.get("window")).unwrap_or_default();
+    let window = text(
+        bucket
+            .get("window")
+            .or_else(|| bucket.get("refreshWindowLabel"))
+            .or_else(|| bucket.get("refresh_window_label")),
+    )
+    .unwrap_or_default();
     let description = text(bucket.get("description"));
     let disabled = bucket
         .get("disabled")
@@ -282,7 +288,8 @@ fn push_bucket(
         .get("resetTime")
         .or_else(|| bucket.get("reset_time"))
         .and_then(Value::as_str)
-        .and_then(parse_iso);
+        .and_then(parse_iso)
+        .filter(|dt| dt.timestamp() > 0);
     let kind = window_kind(&id, &label, &window, reset, now).to_string();
     out.push(QuotaWindow {
         id,

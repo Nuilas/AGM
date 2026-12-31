@@ -1107,77 +1107,92 @@ impl Service {
         let mut updated = Vec::new();
         let mut skipped = Vec::new();
 
-        for mut entry in validated {
-            let by_name = state
-                .profiles
-                .keys()
-                .find(|key| key.eq_ignore_ascii_case(&entry.name))
-                .cloned();
-            let by_email =
-                profile_by_email(&state, Some(&entry.profile.email)).map(|p| p.name.clone());
-            if by_name.is_some() || by_email.is_some() {
-                if !overwrite {
-                    skipped.push(entry.name);
-                    continue;
-                }
-                if let (Some(name_match), Some(email_match)) = (&by_name, &by_email)
-                    && name_match != email_match
-                {
-                    bail!(
-                        "'{}' profili mevcut farklı ad ('{}') ve e-posta ('{}') profilleriyle çakışıyor.",
-                        entry.name,
-                        name_match,
-                        email_match
-                    );
-                }
-                let target_name = by_name.or(by_email).expect("checked conflict");
-                if !planned_targets.insert(target_name.to_ascii_lowercase()) {
-                    bail!(
-                        "Yedek dosyasında aynı hedef profile ('{target_name}') eşlenen birden fazla kayıt var."
-                    );
-                }
-                entry.profile.name.clone_from(&target_name);
-                let previous_secret = self
-                    .backend()
-                    .read_vault(&target_name)
-                    .map_err(clean_error)?;
-                let previous_cache = self.storage().quota_cache_bytes_locked(&target_name)?;
-                updated.push(target_name.clone());
-                planned.push(PlannedWrite {
-                    target_name,
-                    profile: entry.profile,
-                    secret: entry.secret,
-                    is_update: true,
-                    previous_secret,
-                    previous_cache,
-                });
+        // Önce mevcut profillerle e-posta üzerinden eşleşenleri (veya aynı ad+e-posta
+        // olanları) planla; başka bir e-postaya ait "main" gibi yerel ad çakışmaları
+        // farklı hesabı ezmeden veya hata vermeden yeni bir ad alır.
+        let mut matched_entries = Vec::new();
+        let mut new_entries = Vec::new();
+        for entry in validated {
+            if let Some(existing_name) =
+                profile_by_email(&state, Some(&entry.profile.email)).map(|p| p.name.clone())
+            {
+                matched_entries.push((existing_name, entry));
             } else {
-                let target_name = entry.name;
-                if !planned_targets.insert(target_name.to_ascii_lowercase()) {
-                    bail!(
-                        "Yedek dosyasında aynı hedef profile ('{target_name}') eşlenen birden fazla kayıt var."
-                    );
-                }
-                let previous_secret = self
-                    .backend()
-                    .read_vault(&target_name)
-                    .map_err(clean_error)?;
-                if !overwrite && previous_secret.is_some() {
-                    bail!(
-                        "'{target_name}' için kasada beklenmeyen kayıt var; --overwrite olmadan üzerine yazılmadı."
-                    );
-                }
-                let previous_cache = self.storage().quota_cache_bytes_locked(&target_name)?;
-                imported.push(target_name.clone());
-                planned.push(PlannedWrite {
-                    target_name,
-                    profile: entry.profile,
-                    secret: entry.secret,
-                    is_update: false,
-                    previous_secret,
-                    previous_cache,
-                });
+                new_entries.push(entry);
             }
+        }
+
+        for (target_name, mut entry) in matched_entries {
+            if !overwrite {
+                skipped.push(entry.name);
+                continue;
+            }
+            if !planned_targets.insert(target_name.to_ascii_lowercase()) {
+                bail!(
+                    "Yedek dosyasında aynı hedef profile ('{target_name}') eşlenen birden fazla kayıt var."
+                );
+            }
+            entry.profile.name.clone_from(&target_name);
+            let previous_secret = self
+                .backend()
+                .read_vault(&target_name)
+                .map_err(clean_error)?;
+            let previous_cache = self.storage().quota_cache_bytes_locked(&target_name)?;
+            updated.push(target_name.clone());
+            planned.push(PlannedWrite {
+                target_name,
+                profile: entry.profile,
+                secret: entry.secret,
+                is_update: true,
+                previous_secret,
+                previous_cache,
+            });
+        }
+
+        for mut entry in new_entries {
+            let name_taken = !portable_available(&state, &entry.name)
+                || planned_targets.contains(&entry.name.to_ascii_lowercase());
+            let target_name = if name_taken {
+                let mut candidate = Self::automatic_name(&state, &entry.profile.email);
+                if planned_targets.contains(&candidate.to_ascii_lowercase()) {
+                    let base = candidate.clone();
+                    let mut suffix = 2;
+                    while !portable_available(&state, &candidate)
+                        || planned_targets.contains(&candidate.to_ascii_lowercase())
+                    {
+                        candidate = format!("{base}-{suffix}");
+                        suffix += 1;
+                    }
+                }
+                candidate
+            } else {
+                entry.name.clone()
+            };
+            if !planned_targets.insert(target_name.to_ascii_lowercase()) {
+                bail!(
+                    "Yedek dosyasında aynı hedef profile ('{target_name}') eşlenen birden fazla kayıt var."
+                );
+            }
+            entry.profile.name.clone_from(&target_name);
+            let previous_secret = self
+                .backend()
+                .read_vault(&target_name)
+                .map_err(clean_error)?;
+            if !overwrite && previous_secret.is_some() {
+                bail!(
+                    "'{target_name}' için kasada beklenmeyen kayıt var; --overwrite olmadan üzerine yazılmadı."
+                );
+            }
+            let previous_cache = self.storage().quota_cache_bytes_locked(&target_name)?;
+            imported.push(target_name.clone());
+            planned.push(PlannedWrite {
+                target_name,
+                profile: entry.profile,
+                secret: entry.secret,
+                is_update: false,
+                previous_secret,
+                previous_cache,
+            });
         }
 
         if planned.is_empty() {

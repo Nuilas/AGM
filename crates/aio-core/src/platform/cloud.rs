@@ -23,10 +23,12 @@ use url::Url;
 use zeroize::Zeroizing;
 
 const CLOUD_CODE_BASE: &str = "https://daily-cloudcode-pa.googleapis.com";
+const AICODE_BASE: &str = "https://aicode.googleapis.com";
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const LOAD_CODE_ASSIST: &str = "/v1internal:loadCodeAssist";
 const FETCH_AVAILABLE_MODELS: &str = "/v1internal:fetchAvailableModels";
 const RETRIEVE_QUOTA_SUMMARY: &str = "/v1internal:retrieveUserQuotaSummary";
+const FETCH_QUOTA_STATUS: &str = "/v1alpha:fetchQuotaStatus";
 const MAX_CLOUD_RESPONSE: usize = 2 * 1024 * 1024;
 const MAX_TOKEN_RESPONSE: usize = 65_536;
 
@@ -124,7 +126,7 @@ fn refresh_access_token(
     root: &Path,
     secret: &Secret,
 ) -> Result<(Zeroizing<String>, Secret)> {
-    let oauth_client = OAuthClient::read(root)?;
+    let oauth_client = OAuthClient::for_secret(root, secret)?;
     let (_, existing_refresh) = extract_tokens(secret)?;
     let existing_refresh = existing_refresh
         .context("Oturum yenilemek için refresh_token bulunamadı; yeniden giriş yapın.")?;
@@ -221,6 +223,39 @@ fn refresh_access_token(
     Ok((new_access, new_secret))
 }
 
+fn get_cloud(
+    client: &Client,
+    base: &Url,
+    path: &str,
+    access_token: &Zeroizing<String>,
+    ua: &str,
+) -> std::result::Result<Value, CloudError> {
+    let mut url = base.clone();
+    url.set_path(path);
+
+    let mut headers = HeaderMap::new();
+    let bearer = Zeroizing::new(format!("Bearer {}", access_token.as_str()));
+    let mut auth = HeaderValue::from_str(bearer.as_str())
+        .map_err(|_| anyhow::anyhow!("Authorization HTTP başlığı geçersiz."))?;
+    auth.set_sensitive(true);
+    headers.insert(AUTHORIZATION, auth);
+    let ua_header = HeaderValue::from_str(ua)
+        .map_err(|_| anyhow::anyhow!("User-Agent HTTP başlığı geçersiz."))?;
+    headers.insert(USER_AGENT, ua_header);
+
+    let response = client.get(url).headers(headers).send().map_err(|_| {
+        anyhow::anyhow!("Google AI Code API bağlantısı başarısız veya zaman aşımına uğradı.")
+    })?;
+
+    match response.status().as_u16() {
+        401 => Err(CloudError::Unauthorized),
+        403 => Err(CloudError::Other(anyhow::anyhow!(
+            "Google AI Code API erişimi reddetti (HTTP 403); oturum yetkisiz."
+        ))),
+        _ => read_json(response, MAX_CLOUD_RESPONSE, "AI Code").map_err(CloudError::Other),
+    }
+}
+
 fn post_cloud(
     client: &Client,
     cloud_base: &Url,
@@ -264,6 +299,7 @@ fn post_cloud(
 fn probe_with_endpoints(
     client: &Client,
     cloud_base: &Url,
+    aicode_base: Option<&Url>,
     token_url: &Url,
     root: &Path,
     version: &str,
@@ -349,15 +385,21 @@ fn probe_with_endpoints(
         Err(CloudError::Other(err)) => return Err(err),
     };
 
-    let quota_summary = post_cloud(
-        client,
-        cloud_base,
-        RETRIEVE_QUOTA_SUMMARY,
-        &access_token,
-        &ua,
-        &project_body,
-    )
-    .ok();
+    let aicode_quota = aicode_base
+        .and_then(|base| get_cloud(client, base, FETCH_QUOTA_STATUS, &access_token, &ua).ok())
+        .filter(|value| !crate::parser::parse_quota_summary(value).is_empty());
+
+    let quota_summary = aicode_quota.or_else(|| {
+        post_cloud(
+            client,
+            cloud_base,
+            RETRIEVE_QUOTA_SUMMARY,
+            &access_token,
+            &ua,
+            &project_body,
+        )
+        .ok()
+    });
 
     let quota = parse_cloud_quota(
         info.email.as_deref(),
@@ -375,14 +417,24 @@ pub(crate) fn probe_quota_for_secret(
 ) -> Result<(UserQuota, Option<Secret>)> {
     let client = external_client()?;
     let cloud_base = Url::parse(CLOUD_CODE_BASE).expect("constant Cloud Code base URL");
+    let aicode_base = Url::parse(AICODE_BASE).expect("constant AI Code base URL");
     let token_url = Url::parse(TOKEN_URL).expect("constant Google token URL");
-    let (mut quota, rotated) =
-        probe_with_endpoints(&client, &cloud_base, &token_url, root, version, secret)?;
-    let effective_secret = rotated.as_ref().unwrap_or(secret);
-    if let Ok(Some(agy_windows)) = super::agy_usage::probe_windows_via_agy(effective_secret) {
-        // Resmi agy CLI mevcutsa pencereleri yalnızca onun saf çıktısıyla doldur (hibrit karıştırma yapma).
-        quota.windows = agy_windows;
-        quota.recompute();
+    let (mut quota, rotated) = probe_with_endpoints(
+        &client,
+        &cloud_base,
+        Some(&aicode_base),
+        &token_url,
+        root,
+        version,
+        secret,
+    )?;
+    if quota.windows.is_empty() {
+        let effective_secret = rotated.as_ref().unwrap_or(secret);
+        if let Ok(Some(agy_windows)) = super::agy_usage::probe_windows_via_agy(effective_secret) {
+            // Doğrudan API pencere döndürmezse resmi agy CLI çıktısına düş.
+            quota.windows = agy_windows;
+            quota.recompute();
+        }
     }
     Ok((quota, rotated))
 }
@@ -602,6 +654,7 @@ mod tests {
         let (quota, rotated) = probe_with_endpoints(
             &test_client(),
             &cloud_base,
+            None,
             &token_url,
             root.path(),
             "2.36.0",
@@ -695,6 +748,7 @@ mod tests {
         let (quota, rotated) = probe_with_endpoints(
             &test_client(),
             &cloud_base,
+            None,
             &token_url,
             root.path(),
             "2.36.0",
@@ -758,6 +812,7 @@ mod tests {
         let (quota, rotated) = probe_with_endpoints(
             &test_client(),
             &cloud_base,
+            None,
             &token_url,
             root.path(),
             "2.36.0",
@@ -805,6 +860,7 @@ mod tests {
         let err = probe_with_endpoints(
             &test_client(),
             &cloud_base,
+            None,
             &token_url,
             root.path(),
             "2.36.0",
@@ -819,5 +875,101 @@ mod tests {
         assert!(!err.contains("ya29.bad"));
         assert!(!err.contains("1//revoked"));
         server.join().unwrap();
+    }
+
+    #[test]
+    fn direct_probe_reads_aicode_fetch_quota_status_windows_and_uses_unified_client() {
+        let root = tempfile::tempdir().unwrap();
+        let (addr, server) = spawn_script(vec![
+            (
+                200,
+                json!({
+                    "access_token": "ya29.unified-fresh",
+                    "expires_in": 3600,
+                    "token_type": "Bearer"
+                }),
+            ),
+            (
+                200,
+                json!({
+                    "cloudaicompanionProject": "aicode-consumers",
+                    "paidTier": { "id": "g1-pro-tier", "name": "Google AI Pro" }
+                }),
+            ),
+            (200, json!({ "models": {} })),
+            (
+                200,
+                json!({
+                    "quotaSummary": {
+                        "groups": [
+                            {
+                                "displayName": "Gemini Models",
+                                "buckets": [
+                                    {
+                                        "bucketId": "gemini-weekly",
+                                        "displayName": "Weekly Limit Remaining",
+                                        "refreshWindowLabel": "weekly",
+                                        "remainingFraction": 0.82,
+                                        "resetTime": "2099-01-07T00:00:00Z"
+                                    },
+                                    {
+                                        "bucketId": "gemini-5h",
+                                        "displayName": "Five Hour Limit Remaining",
+                                        "refreshWindowLabel": "5h",
+                                        "remainingFraction": 0.65,
+                                        "resetTime": "2099-01-01T05:00:00Z"
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                }),
+            ),
+        ]);
+
+        let base = Url::parse(&format!("http://{addr}")).unwrap();
+        let token_url = Url::parse(&format!("http://{addr}/token")).unwrap();
+        let secret = Secret::new(
+            json!({
+                "token": {
+                    "access_token": "ya29.expired",
+                    "refresh_token": "1//unified-refresh",
+                    "expiry": "2020-01-01T00:00:00Z"
+                },
+                "auth_method": "consumer",
+                "unified": true,
+                "id_token_email": "unified@example.test"
+            })
+            .to_string(),
+        );
+
+        let (quota, rotated) = probe_with_endpoints(
+            &test_client(),
+            &base,
+            Some(&base),
+            &token_url,
+            root.path(),
+            "2.43.1",
+            &secret,
+        )
+        .unwrap();
+
+        assert!(rotated.is_some());
+        assert_eq!(quota.windows.len(), 2);
+        assert_eq!(quota.windows[0].id, "gemini-weekly");
+        assert_eq!(quota.windows[0].kind, "weekly");
+        assert_eq!(quota.windows[0].window, "weekly");
+        assert_eq!(quota.windows[1].id, "gemini-5h");
+        assert_eq!(quota.windows[1].kind, "five_hour");
+        assert_eq!(quota.windows[1].window, "5h");
+
+        let requests = server.join().unwrap();
+        assert_eq!(requests.len(), 4);
+        assert!(
+            requests[0]
+                .2
+                .contains("884354919052-36trc1jjb3tguiac32ov6cod268c5blh")
+        );
+        assert!(requests[3].0.starts_with("GET /v1alpha:fetchQuotaStatus "));
     }
 }

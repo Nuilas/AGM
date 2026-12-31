@@ -673,3 +673,60 @@ fn rollback_restores_previous_vault_and_state_on_mid_import_failure() {
     assert_eq!(state.profiles["alpha"].label, "Alpha Old");
     assert!(dst_storage.load_quota_cache("alpha").unwrap().is_some());
 }
+
+#[test]
+fn import_renames_new_account_when_local_main_belongs_to_different_email() {
+    let (_src_dir, _src_storage, src_backend, src_service) = make_service();
+    let (_dst_dir, dst_storage, dst_backend, dst_service) = make_service();
+    let bundle_path = tempfile::tempdir().unwrap().path().join("cross-pc.aio");
+    let passphrase = "Cross-Machine-Passphrase-2026";
+
+    // Source PC: "main" is free@example.com, "proacc" is pro@example.com.
+    src_backend.set_live(Some(token(
+        "free@example.com",
+        "ya29.free-src",
+        "1//free-src",
+    )));
+    src_service
+        .capture("main", Some("Free Home"), false, true)
+        .unwrap();
+    src_backend.set_live(Some(token("pro@example.com", "ya29.pro-src", "1//pro-src")));
+    src_service
+        .capture("proacc", Some("Pro Home"), false, false)
+        .unwrap();
+    src_service
+        .export_accounts(&bundle_path, passphrase)
+        .unwrap();
+
+    // Destination PC: "main" is pro@example.com!
+    dst_backend.set_live(Some(token("pro@example.com", "ya29.pro-old", "1//pro-old")));
+    dst_service
+        .capture("main", Some("Ana hesap"), false, true)
+        .unwrap();
+
+    // Importing with overwrite = true must update "main" (pro@example.com) and
+    // import free@example.com under an automatic non-colliding name ("free").
+    let res = dst_service
+        .import_accounts(&bundle_path, passphrase, true)
+        .unwrap();
+    assert_eq!(res.updated, vec!["main"]);
+    assert_eq!(res.imported, vec!["free"]);
+    assert!(res.skipped.is_empty());
+
+    let state = dst_storage.load_state().unwrap();
+    assert_eq!(state.profiles.len(), 2);
+    assert_eq!(state.profiles["main"].email, "pro@example.com");
+    assert_eq!(state.profiles["free"].email, "free@example.com");
+    assert!(
+        dst_backend
+            .vault_raw("main")
+            .unwrap()
+            .contains("ya29.pro-src")
+    );
+    assert!(
+        dst_backend
+            .vault_raw("free")
+            .unwrap()
+            .contains("ya29.free-src")
+    );
+}
