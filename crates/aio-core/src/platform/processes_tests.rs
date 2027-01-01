@@ -368,6 +368,41 @@ fn primary_stop_targets_exclude_auxiliary_children_and_node_hosts() {
 }
 
 #[test]
+fn scan_retries_transient_terminating_process_and_still_fails_on_persistent_unverified() {
+    let paths = fixture_paths();
+    let make_exiting = || {
+        let mut exiting = node_host_fixture(1001, None);
+        exiting.identity.exe = None;
+        exiting.identity.current_user = false;
+        exiting.user_known = false;
+        exiting
+    };
+
+    let mut calls = 0;
+    let transient = scan_with_retry(&paths, 4, Duration::ZERO, || {
+        calls += 1;
+        if calls < 3 {
+            Ok(vec![make_exiting()])
+        } else {
+            Ok(vec![])
+        }
+    })
+    .unwrap();
+    assert!(transient.is_empty());
+    assert_eq!(calls, 3);
+
+    let mut persistent_calls = 0;
+    let err = scan_with_retry(&paths, 3, Duration::ZERO, || {
+        persistent_calls += 1;
+        Ok(vec![make_exiting()])
+    })
+    .err()
+    .expect("persistent unverified process must fail");
+    assert!(err.is::<UnverifiedProcess>());
+    assert_eq!(persistent_calls, 3);
+}
+
+#[test]
 fn runtime_identity_revalidation_rejects_reused_pid_or_changed_metadata() {
     let expected = process_fixture(1001, None).identity;
     assert!(same_identity(&expected, &expected));

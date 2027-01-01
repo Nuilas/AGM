@@ -376,8 +376,41 @@ fn snapshot(paths: &AppPaths) -> Result<Vec<ProcessSnapshot>> {
         .collect())
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "Antigravity olabilecek bir süreç var ancak kurulum/kullanıcı kimliği doğrulanamadı; keyring işlemi durduruldu. Uygulamayı elle kapatın veya kurulum yolu override'larını düzeltin."
+)]
+struct UnverifiedProcess;
+
 pub(crate) fn scan(paths: &AppPaths) -> Result<Vec<AppProcess>> {
-    scan_snapshot(&snapshot(paths)?, paths)
+    // Windows'ta kapanmakta olan (terminating) bir Antigravity veya sidecar süreci kısa süreliğine
+    // exe/kullanıcı bilgisi okunmadan süreç tablosunda görünebilir; kalıcı yabancı süreçlerde
+    // fail-closed korunur.
+    scan_with_retry(paths, 8, Duration::from_millis(150), || snapshot(paths))
+}
+
+fn scan_with_retry<F>(
+    paths: &AppPaths,
+    attempts: usize,
+    delay: Duration,
+    mut take_snapshot: F,
+) -> Result<Vec<AppProcess>>
+where
+    F: FnMut() -> Result<Vec<ProcessSnapshot>>,
+{
+    let attempts = attempts.max(1);
+    for attempt in 0..attempts {
+        match scan_snapshot(&take_snapshot()?, paths) {
+            Ok(found) => return Ok(found),
+            Err(error) if error.is::<UnverifiedProcess>() && attempt + 1 < attempts => {
+                if !delay.is_zero() {
+                    thread::sleep(delay);
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    unreachable!("attempts >= 1")
 }
 
 /// Salt okunur keşif; ham argv/environment veya hesap verisi dışarı verilmez.
@@ -421,10 +454,9 @@ fn scan_snapshot(snapshot: &[ProcessSnapshot], paths: &AppPaths) -> Result<Vec<A
                 || argument(&id.command, "--app_data_dir").as_deref() == Some("antigravity");
         }
     }
-    ensure!(
-        !found.is_empty() || !unverified,
-        "Antigravity olabilecek bir süreç var ancak kurulum/kullanıcı kimliği doğrulanamadı; keyring işlemi durduruldu. Uygulamayı elle kapatın veya kurulum yolu override'larını düzeltin."
-    );
+    if found.is_empty() && unverified {
+        return Err(UnverifiedProcess.into());
+    }
     Ok(found)
 }
 
