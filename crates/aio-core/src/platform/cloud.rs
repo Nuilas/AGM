@@ -29,6 +29,7 @@ const LOAD_CODE_ASSIST: &str = "/v1internal:loadCodeAssist";
 const FETCH_AVAILABLE_MODELS: &str = "/v1internal:fetchAvailableModels";
 const RETRIEVE_QUOTA_SUMMARY: &str = "/v1internal:retrieveUserQuotaSummary";
 const FETCH_QUOTA_STATUS: &str = "/v1alpha:fetchQuotaStatus";
+const AICODE_USER_INFO: &str = "/v1alpha/userInfo";
 const MAX_CLOUD_RESPONSE: usize = 2 * 1024 * 1024;
 const MAX_TOKEN_RESPONSE: usize = 65_536;
 
@@ -401,12 +402,36 @@ fn probe_with_endpoints(
         .ok()
     });
 
-    let quota = parse_cloud_quota(
+    let mut quota = parse_cloud_quota(
         info.email.as_deref(),
         &load_code_assist,
         &available_models,
         quota_summary.as_ref(),
     );
+    if quota.plan_id.is_none()
+        && quota.plan_name.is_none()
+        && let Some(base) = aicode_base
+        && let Ok(user_info) = get_cloud(client, base, AICODE_USER_INFO, &access_token, &ua)
+        && let Some(legacy_id) = user_info
+            .pointer("/legacyTier/id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        let is_consumer = load_code_assist
+            .get("isWorkspaceUser")
+            .and_then(Value::as_bool)
+            == Some(false);
+        let has_five_hour = quota.windows.iter().any(|w| {
+            !w.disabled && w.kind == "five_hour" && !w.id.to_ascii_lowercase().starts_with("3p")
+        });
+        if legacy_id.eq_ignore_ascii_case("standard-tier") && is_consumer && has_five_hour {
+            quota.plan_id = Some("g1-pro-tier".into());
+            quota.plan_name = Some("Google AI Pro".into());
+        } else {
+            quota.plan_id = Some(legacy_id.to_owned());
+        }
+    }
     Ok((quota, rotated_secret))
 }
 
@@ -971,5 +996,32 @@ mod tests {
                 .contains("884354919052-36trc1jjb3tguiac32ov6cod268c5blh")
         );
         assert!(requests[3].0.starts_with("GET /v1alpha:fetchQuotaStatus "));
+    }
+
+    #[test]
+    fn parse_cloud_quota_infers_consumer_pro_from_unified_allowed_tiers_and_5h_window() {
+        let load = json!({
+            "allowedTiers": [
+                { "id": "standard-tier", "name": "Antigravity", "isDefault": true }
+            ],
+            "isWorkspaceUser": false
+        });
+        let models = json!({ "models": {} });
+        let summary = json!({
+            "quotaSummary": {
+                "groups": [
+                    {
+                        "displayName": "Gemini Models",
+                        "buckets": [
+                            { "bucketId": "gemini-5h", "refreshWindowLabel": "5h", "remainingFraction": 1.0 },
+                            { "bucketId": "gemini-weekly", "refreshWindowLabel": "weekly", "remainingFraction": 1.0 }
+                        ]
+                    }
+                ]
+            }
+        });
+        let quota = parse_cloud_quota(Some("unified@example.test"), &load, &models, Some(&summary));
+        assert_eq!(quota.plan_id.as_deref(), Some("g1-pro-tier"));
+        assert_eq!(quota.plan_name.as_deref(), Some("Google AI Pro"));
     }
 }

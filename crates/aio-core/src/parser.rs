@@ -369,8 +369,35 @@ pub fn parse_cloud_quota(
         .into_iter()
         .filter_map(|key| load_code_assist.get(key).filter(|value| value.is_object()))
         .collect::<Vec<_>>();
-    let plan_name = tiers.iter().find_map(|tier| text(tier.get("name")));
-    let plan_id = tiers.iter().find_map(|tier| text(tier.get("id")));
+    let mut plan_name = tiers.iter().find_map(|tier| text(tier.get("name")));
+    let mut plan_id = tiers.iter().find_map(|tier| text(tier.get("id")));
+    let windows = quota_summary.map(parse_quota_summary).unwrap_or_default();
+    if plan_id.is_none() && plan_name.is_none() {
+        let allowed_tier_id = load_code_assist
+            .get("allowedTiers")
+            .and_then(Value::as_array)
+            .and_then(|list| {
+                list.iter()
+                    .find(|t| t.get("isDefault").and_then(Value::as_bool) == Some(true))
+                    .or_else(|| list.first())
+            })
+            .and_then(|tier| text(tier.get("id")));
+        if let Some(id) = allowed_tier_id {
+            let is_consumer = load_code_assist
+                .get("isWorkspaceUser")
+                .and_then(Value::as_bool)
+                == Some(false);
+            let has_five_hour = windows.iter().any(|w| {
+                !w.disabled && w.kind == "five_hour" && !w.id.to_ascii_lowercase().starts_with("3p")
+            });
+            if id.eq_ignore_ascii_case("standard-tier") && is_consumer && has_five_hour {
+                plan_id = Some("g1-pro-tier".into());
+                plan_name = Some("Google AI Pro".into());
+            } else {
+                plan_id = Some(id);
+            }
+        }
+    }
     let now = Utc::now();
     let mut groups = Vec::new();
     let mut used = BTreeSet::new();
@@ -425,7 +452,6 @@ pub fn parse_cloud_quota(
         }
     }
     sort_groups(&mut groups);
-    let windows = quota_summary.map(parse_quota_summary).unwrap_or_default();
     let raw_model_count = groups.len();
     let mut quota = UserQuota {
         ok: email.is_some(),
